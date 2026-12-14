@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F2D52">
+<title>DW Técnicos · Escanear OPR</title>
+<link rel="icon" href="https://raw.githubusercontent.com/juandwein/dw-assets/main/favicon-tecnicos.png">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0B1A2E;color:#fff;font-family:'Barlow',system-ui,sans-serif;font-weight:700;overflow:hidden}
+.top{position:fixed;top:0;left:0;right:0;z-index:3;display:flex;align-items:center;gap:12px;padding:12px 14px;padding-top:max(12px,env(safe-area-inset-top));background:#0F2D52}
+.top h1{margin:0;font-size:22px;font-weight:800;flex:1}
+.tb{height:48px;width:48px;border:1px solid #36557D;border-radius:12px;background:#1A3D66;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.tb.on{background:#FDE047;color:#1F2937;border-color:#FDE047}
+#cam{position:fixed;inset:0}
+video{width:100%;height:100%;object-fit:cover}
+#marco{position:absolute;left:50%;top:46%;width:min(70vw,320px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:22px;box-shadow:0 0 0 9999px rgba(11,26,46,.6);border:4px solid #FDE047}
+#linea{position:absolute;left:8%;right:8%;height:3px;border-radius:3px;background:#FDE047;opacity:.9;animation:barre 2s ease-in-out infinite}
+@keyframes barre{0%,100%{top:12%}50%{top:86%}}
+#msg{position:fixed;left:0;right:0;bottom:0;padding:22px 16px calc(28px + env(safe-area-inset-bottom));text-align:center;font-size:19px;font-weight:700;background:linear-gradient(transparent,rgba(11,26,46,.92))}
+#msg small{display:block;font-size:15px;font-weight:600;color:#A9C1E0;margin-top:4px}
+#ok{display:none;position:fixed;inset:0;z-index:4;background:rgba(11,26,46,.7);align-items:center;justify-content:center;flex-direction:column;gap:12px}
+#ok span{width:110px;height:110px;border-radius:55px;background:#86EFAC;color:#052E16;display:flex;align-items:center;justify-content:center}
+#ok b{font-size:44px;font-weight:800;letter-spacing:1px}
+#res{display:none;position:fixed;inset:0;z-index:5;background:#F2F4F7;color:#101828;padding:24px;flex-direction:column;gap:14px;justify-content:center;text-align:center}
+#code{font-size:48px;font-weight:800}
+#res button{border:none;border-radius:14px;height:58px;font-family:inherit;font-weight:800;font-size:18px;background:#0F2D52;color:#fff}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="tb" onclick="cerrar()" aria-label="Volver"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <h1>Escanear OPR</h1>
+  <button class="tb" id="bT" style="display:none" onclick="linterna()" aria-label="Linterna"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg></button>
+</header>
+<div id="cam"><video id="vid" playsinline muted autoplay></video><div id="marco"><div id="linea"></div></div></div>
+<div id="msg">Apuntá al código QR de la etiqueta<small>Se lee solo; no hace falta tocar nada</small></div>
+<div id="ok"><span><svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span><b id="okNum"></b></div>
+<div id="res"><div style="font-size:18px;color:#475467">OPR leída</div><div id="code"></div><div style="font-size:16px;color:#475467">Volvé a DW Técnicos y escribí este número.</div><button onclick="cerrar()">Cerrar</button></div>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+// La etiqueta impresa de la OPR trae un QR cuyo contenido es el número (ej. 41639).
+// Se queda solo con los dígitos y se lo devuelve a la app que abrió esta ventana.
+let stream = null, det = null, cv = null, luz = false, avisoT = 0;
+const $ = id => document.getElementById(id);
+const msg = (t, s) => { $('msg').innerHTML = t + (s ? '<small>' + s + '</small>' : ''); };
+async function iniciar() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  } catch (e) {
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true }); }
+    catch (e2) { return msg('Permití el uso de la cámara para escanear', 'Tocá el candado de la barra de direcciones → Cámara → Permitir'); }
+  }
+  const v = $('vid'); v.srcObject = stream;
+  try { await v.play(); } catch (e) {}
+  try { const caps = stream.getVideoTracks()[0].getCapabilities(); if (caps.torch) $('bT').style.display = ''; } catch (e) {}
+  if ('BarcodeDetector' in window) {
+    try {
+      const f = await BarcodeDetector.getSupportedFormats();
+      if (f.indexOf('qr_code') >= 0) det = new BarcodeDetector({ formats: f.filter(x => ['qr_code', 'code_128', 'code_39', 'ean_13', 'itf'].indexOf(x) >= 0) });
+    } catch (e) { det = null; }
+  }
+  bucle();
+}
+async function bucle() {
+  const v = $('vid');
+  if (v.readyState >= 2 && v.videoWidth) {
+    try {
+      let txt = null;
+      if (det) { const r = await det.detect(v); if (r && r.length) txt = r[0].rawValue; }
+      else if (window.jsQR) {
+        const sc = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight)); cv = cv || document.createElement('canvas');
+        cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc);
+        const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(v, 0, 0, cv.width, cv.height);
+        const r = jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'attemptBoth' });
+        if (r && r.data) txt = r.data;
+      }
+      if (txt) {
+        const num = String(txt).replace(/\D/g, '');
+        if (num.length >= 4 && num.length <= 7) return listo(num);
+        if (Date.now() - avisoT > 2500) { avisoT = Date.now(); msg('Ese código no es de una OPR', 'Apuntá al QR de la etiqueta de la OPR'); }
+      }
+    } catch (e) { det = null; }
+  }
+  setTimeout(bucle, 120);
+}
+function parar() { if (stream) { stream.getTracks().forEach(x => x.stop()); stream = null; } }
+function listo(num) {
+  try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+  parar();
+  $('okNum').textContent = num;
+  $('ok').style.display = 'flex';
+  if (window.opener) {
+    try { window.opener.postMessage({ dwScan: num }, '*'); setTimeout(() => window.close(), 350); return; } catch (e) {}
+  }
+  setTimeout(() => { $('ok').style.display = 'none'; $('code').textContent = num; $('res').style.display = 'flex'; }, 500);
+}
+async function linterna() {
+  try { luz = !luz; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: luz }] }); $('bT').classList.toggle('on', luz); } catch (e) {}
+}
+function cerrar() { parar(); window.close(); }
+iniciar();
+</script>
+</body>
+</html>
