@@ -27,6 +27,15 @@ video{width:100%;height:100%;object-fit:cover}
 #res{display:none;position:fixed;inset:0;z-index:5;background:#F2F4F7;color:#101828;padding:24px;flex-direction:column;gap:14px;justify-content:center;text-align:center}
 #code{font-size:48px;font-weight:800}
 #res button{border:none;border-radius:14px;height:58px;font-family:inherit;font-weight:800;font-size:18px;background:#0F2D52;color:#fff}
+/* Varias seguidas */
+#lote{display:none;position:fixed;left:0;right:0;bottom:0;z-index:3;background:#0F2D52;padding:12px 14px calc(14px + env(safe-area-inset-bottom));flex-direction:column;gap:10px;border-radius:18px 18px 0 0}
+#lote .nums{display:flex;gap:6px;flex-wrap:wrap;max-height:84px;overflow:auto}
+#lote .nums span{background:#1A3D66;border:1px solid #36557D;border-radius:8px;padding:4px 9px;font-size:17px;font-weight:800}
+#lote .nums span.nuevo{background:#86EFAC;color:#052E16;border-color:#86EFAC}
+#lote button{height:58px;border:none;border-radius:14px;background:#FDE047;color:#1F2937;font-family:inherit;font-size:20px;font-weight:800}
+#lote button:disabled{background:#36557D;color:#A9C1E0}
+body.lote #msg{bottom:auto;top:70px;background:none}
+#flash{display:none;position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);z-index:4;background:#86EFAC;color:#052E16;border-radius:18px;padding:14px 22px;font-size:40px;font-weight:800}
 </style>
 </head>
 <body>
@@ -38,6 +47,8 @@ video{width:100%;height:100%;object-fit:cover}
 <div id="cam"><video id="vid" playsinline muted autoplay></video><div id="marco"><div id="linea"></div></div></div>
 <div id="msg">Apuntá al código QR de la etiqueta<small>Se lee solo; no hace falta tocar nada</small></div>
 <div id="ok"><span><svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span><b id="okNum"></b></div>
+<div id="lote"><div style="font-size:15px;color:#A9C1E0" id="loteTxt">Leídas: ninguna todavía</div><div class="nums" id="loteNums"></div><button id="loteOk" onclick="terminarLote()" disabled>Listo</button></div>
+<div id="flash"></div>
 <div id="res"><div style="font-size:18px;color:#475467">OPR leída</div><div id="code"></div><div style="font-size:16px;color:#475467">Volvé a DW Técnicos y escribí este número.</div><button onclick="cerrar()">Cerrar</button></div>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
@@ -45,6 +56,14 @@ video{width:100%;height:100%;object-fit:cover}
 // Se queda solo con los dígitos y se lo devuelve a la app que abrió esta ventana.
 let stream = null, det = null, cv = null, luz = false, avisoT = 0;
 const $ = id => document.getElementById(id);
+// ?lote=1: no se cierra después de cada lectura; manda cada número y al final la lista
+const LOTE = new URLSearchParams(location.search).get('lote') === '1';
+const leidas = []; let ultLeida = '', ultT = 0;
+if (LOTE) {
+  document.body.classList.add('lote');
+  document.querySelector('.top h1').textContent = 'Escanear varias OPR';
+  $('lote').style.display = 'flex';
+}
 const msg = (t, s) => { $('msg').innerHTML = t + (s ? '<small>' + s + '</small>' : ''); };
 async function iniciar() {
   try {
@@ -79,7 +98,7 @@ async function bucle() {
       }
       if (txt) {
         const num = String(txt).replace(/\D/g, '');
-        if (num.length >= 4 && num.length <= 7) return listo(num);
+        if (num.length >= 4 && num.length <= 7) { if (LOTE) otraMas(num); else return listo(num); }
         if (Date.now() - avisoT > 2500) { avisoT = Date.now(); msg('Ese código no es de una OPR', 'Apuntá al QR de la etiqueta de la OPR'); }
       }
     } catch (e) { det = null; }
@@ -97,10 +116,37 @@ function listo(num) {
   }
   setTimeout(() => { $('ok').style.display = 'none'; $('code').textContent = num; $('res').style.display = 'flex'; }, 500);
 }
+function otraMas(num) {
+  const ahora = Date.now();
+  if (num === ultLeida && ahora - ultT < 2500) return;          // la misma etiqueta todavía en cámara
+  ultLeida = num; ultT = ahora;
+  const ya = leidas.indexOf(num) !== -1;
+  try { navigator.vibrate && navigator.vibrate(ya ? [30, 40, 30] : 70); } catch (e) {}
+  $('flash').textContent = ya ? num + ' ya está' : '✓ ' + num;
+  $('flash').style.background = ya ? '#FDE047' : '#86EFAC';
+  $('flash').style.display = 'block';
+  clearTimeout(window._fT); window._fT = setTimeout(() => { $('flash').style.display = 'none'; }, 700);
+  if (ya) return;
+  leidas.push(num);
+  try { if (window.opener) window.opener.postMessage({ dwScan: num, lote: true }, '*'); } catch (e) {}
+  $('loteNums').innerHTML = leidas.map((n, i) => '<span' + (i === leidas.length - 1 ? ' class="nuevo"' : '') + '>' + n + '</span>').join('');
+  $('loteNums').scrollTop = 9999;
+  $('loteTxt').textContent = 'Leídas: ' + leidas.length + ' · seguí apuntando a la próxima etiqueta';
+  $('loteOk').disabled = false;
+  $('loteOk').textContent = 'Listo · ' + leidas.length + (leidas.length === 1 ? ' OPR' : ' OPR');
+}
+function terminarLote() {
+  parar();
+  if (window.opener) {
+    try { window.opener.postMessage({ dwLoteFin: true, nums: leidas }, '*'); setTimeout(() => window.close(), 250); return; } catch (e) {}
+  }
+  $('code').textContent = leidas.join(', ') || '—';
+  $('res').style.display = 'flex';
+}
 async function linterna() {
   try { luz = !luz; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: luz }] }); $('bT').classList.toggle('on', luz); } catch (e) {}
 }
-function cerrar() { parar(); window.close(); }
+function cerrar() { if (LOTE && leidas.length) return terminarLote(); parar(); window.close(); }
 iniciar();
 </script>
 </body>
